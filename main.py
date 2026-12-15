@@ -1,32 +1,21 @@
-"""Sum of divisors for up to 128 62-bit integers.
-
-Reads /input/<id>.in (MAKEFUN_INPUT_DIR honoured), writes /output/<id>.out
-(MAKEFUN_OUTPUT_DIR honoured).  Factorisation: trial division by the primes
-below 4096, then a deterministic Miller-Rabin test, then Pollard's rho with
-Brent's cycle search on the composite leftovers.
-"""
-import os
-import sys
+import os, sys
 from math import gcd, isqrt
 
 
-def _primes_below(limit):
-    sieve = bytearray([1]) * limit
-    sieve[0:2] = b"\x00\x00"
-    for i in range(2, isqrt(limit) + 1):
-        if sieve[i]:
-            sieve[i * i::i] = bytearray(len(sieve[i * i::i]))
-    return [i for i in range(limit) if sieve[i]]
+def sp(l):
+    s = bytearray([1]) * l
+    s[:2] = b"\0\0"
+    for i in range(2, isqrt(l) + 1):
+        if s[i]:
+            s[i*i::i] = bytearray(len(s[i*i::i]))
+    return [i for i in range(l) if s[i]]
 
 
-SMALL = _primes_below(4096)
+P = sp(4096)
 
 
-def is_prime(n):
-    """Deterministic Miller-Rabin for n < 2^64."""
-    if n < 2:
-        return False
-    for p in SMALL[:12]:
+def pr(n):
+    for p in P[:12]:
         if n % p == 0:
             return n == p
     d = n - 1
@@ -47,40 +36,36 @@ def is_prime(n):
     return True
 
 
-def brent(n):
-    """A non-trivial factor of the odd composite n."""
-    if n % 2 == 0:
-        return 2
+def rh(n):
     c = 1
-    while True:
-        y, r, q, g = c, 1, 1, 1
-        m = 128
+    while 1:
+        y = c
+        r = q = g = 1
         while g == 1:
             x = y
             for _ in range(r):
                 y = (y * y + c) % n
             k = 0
             while k < r and g == 1:
-                ys = y
-                for _ in range(min(m, r - k)):
+                z = y
+                for _ in range(min(128, r - k)):
                     y = (y * y + c) % n
                     q = q * (x - y) % n
                 g = gcd(q, n)
-                k += m
+                k += 128
             r <<= 1
         if g == n:
             g = 1
             while g == 1:
-                ys = (ys * ys + c) % n
-                g = gcd(x - ys, n)
+                z = (z * z + c) % n
+                g = gcd(x - z, n)
         if g != n:
             return g
         c += 1
 
 
-def factor(n, out):
-    """Append (prime, exponent) pairs of n to out."""
-    for p in SMALL:
+def fac(n, o):
+    for p in P:
         if p * p > n:
             break
         if n % p == 0:
@@ -88,63 +73,53 @@ def factor(n, out):
             while n % p == 0:
                 n //= p
                 e += 1
-            out.append((p, e))
+            o[p] = o.get(p, 0) + e
     if n == 1:
         return
-    stack = [n]
-    while stack:
-        m = stack.pop()
-        if m == 1:
-            continue
-        if is_prime(m):
-            out.append((m, 1))
+    st = [n]
+    while st:
+        m = st.pop()
+        if pr(m):
+            o[m] = o.get(m, 0) + 1
             continue
         r = isqrt(m)
         if r * r == m:
-            sub = []
-            factor(r, sub)
-            out.extend((p, 2 * e) for p, e in sub)
-            continue
-        d = brent(m)
-        stack.append(d)
-        stack.append(m // d)
+            t = {}
+            fac(r, t)
+            for p, e in t.items():
+                o[p] = o.get(p, 0) + 2 * e
+        else:
+            d = rh(m)
+            st.append(d)
+            st.append(m // d)
 
 
-def sigma(x):
-    facts = []
-    factor(x, facts)
-    total = {}
-    for p, e in facts:
-        total[p] = total.get(p, 0) + e
+def sig(x):
+    f = {}
+    fac(x, f)
     s = 1
-    for p, e in total.items():
+    for p, e in f.items():
         s *= (p ** (e + 1) - 1) // (p - 1)
     return s
 
 
 def main():
-    in_dir = os.environ.get("MAKEFUN_INPUT_DIR") or "/input"
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
-    if os.path.isdir(in_dir):
-        name = sorted(f for f in os.listdir(in_dir) if f.endswith(".in"))[0]
-        with open(os.path.join(in_dir, name), "rb") as fh:
-            data = fh.read().decode()
-        out_name = name[:-3] + ".out"
-        out_path = os.path.join(out_dir, out_name)
-    else:  # local testing through stdin
-        data = sys.stdin.read()
-        out_path = None
-    nums = [int(t) for t in data.split()]
-    n = nums[0]
-    lines = [str(sigma(x)) for x in nums[1:1 + n]]
-    text = "\n".join(lines) + "\n"
-    if out_path is None:
-        sys.stdout.write(text)
+    d = os.environ.get("MAKEFUN_INPUT_DIR") or "/input"
+    w = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
+    if os.path.isdir(d):
+        f = sorted(x for x in os.listdir(d) if x.endswith(".in"))[0]
+        t = open(os.path.join(d, f), "rb").read().decode()
+        g = os.path.join(w, f[:-3] + ".out")
     else:
-        os.makedirs(out_dir, exist_ok=True)
-        # binary write: the grader compares exact bytes, so no CRLF translation
-        with open(out_path, "wb") as fh:
-            fh.write(text.encode())
+        t = sys.stdin.read()
+        g = None
+    a = [int(x) for x in t.split()]
+    s = "\n".join(str(sig(x)) for x in a[1:1 + a[0]]) + "\n"
+    if g is None:
+        sys.stdout.write(s)
+    else:
+        os.makedirs(w, exist_ok=True)
+        open(g, "wb").write(s.encode())
 
 
 if __name__ == "__main__":
